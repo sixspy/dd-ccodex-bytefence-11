@@ -8,7 +8,15 @@
 </head>
 <body>
   <div id="app"></div>
-  <script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
+  <script src="/js/vendor/vue.global.prod.js"></script>
+  <script>
+    // 本地 vendor 缺失（例如只挂载了部分静态资源）时回退 CDN，保证五个页面可渲染。
+    if (!window.Vue) {
+      document.write(
+        '<script src="https://unpkg.com/vue@3.5.47/dist/vue.global.prod.js"><\/script>',
+      );
+    }
+  </script>
   <script type="module" src="/js/shell.js"></script>
 </body>
 </html>

@@ -5,6 +5,7 @@ from pydantic import BaseModel, Field
 
 from backend.bytefence.auth import enter, leave, user_dep
 from backend.bytefence.codec.frame import body_from_text, preview_tree
+from backend.bytefence.codec.pad_lie import list_pad_events, pad_guard_stats
 from backend.bytefence.cut_registry import all_cuts
 from backend.bytefence.db import session
 from backend.bytefence.lookup import Missing
@@ -175,3 +176,17 @@ def decode_preview_raw(body: PreviewIn, _user: dict = Depends(user_dep)):
 @router.get("/perf/snapshot")
 def perf_snapshot(_user: dict = Depends(user_dep)):
     return _read(latest_snapshot)
+
+
+@router.get("/pad-lie/events")
+def pad_lie_events(
+    session_code: str | None = None,
+    limit: int = 50,
+    _user: dict = Depends(user_dep),
+):
+    return _read(list_pad_events, session_code, limit)
+
+
+@router.get("/pad-lie/stats")
+def pad_lie_stats(_user: dict = Depends(user_dep)):
+    return _read(pad_guard_stats)

@@ -1,9 +1,15 @@
 """样本字节缓冲、解码预览与正式记录写入。"""
 
+import os
+
 from backend.bytefence.clock import now_text
 from backend.bytefence.codec.frame import decode_container, decode_stream
 from backend.bytefence.db import one
 from backend.bytefence.lookup import normalize_stream_id, require_session
+
+#: 单路流半包缓冲的内存预算（KB，可由环境变量覆盖）。填充谎称用超大声明长度
+#: 诱导“继续等字节”时，缓冲不得无限增长把进程内存水位拽出界。
+MAX_STREAM_BUFFER_BYTES = int(os.environ.get("BYTEFENCE_MAX_STREAM_BUFFER_KB", "4096")) * 1024
 
 
 def _load_buffer(conn, session_code: str, stream_id: str) -> bytes:
@@ -79,14 +85,39 @@ def append_chunk(conn, session_code: str, stream_id: str, chunk: bytes) -> dict:
     require_session(conn, session_code)
     stream_id = normalize_stream_id(stream_id)
     merged = _load_buffer(conn, session_code, stream_id) + chunk
+
+    # 内存预算护栏：超过单流上限的累积（典型：填充长度吹牛 + 持续投喂）
+    # 直接硬拒并清空毒缓冲，绝不把越界等待伪装成正常进度。
+    if len(merged) > MAX_STREAM_BUFFER_BYTES:
+        reason = "流式缓冲超预算"
+        _log_reject(conn, session_code, stream_id, reason, len(merged))
+        isolate_ids = [_isolate(conn, session_code, reason, merged)]
+        _save_buffer(conn, session_code, stream_id, b"")
+        return {
+            "session_code": session_code,
+            "stream_id": stream_id,
+            "appended": len(chunk),
+            "buffer_len": 0,
+            "frames_ok": 0,
+            "rejects": [{"reason": reason, "byte_len": len(merged)}],
+            "official_ids": [],
+            "isolated_ids": isolate_ids,
+            "complete": False,
+            "buffer_overflow": True,
+            "buffer_limit_bytes": MAX_STREAM_BUFFER_BYTES,
+        }
+
     oks, rejects, tail = decode_stream(merged)
     official_ids: list[int] = []
     isolate_ids: list[int] = []
     from backend.bytefence.codec.frame import PARTIAL_REASONS
 
+    pad_lie_blocked = False
     for reject in rejects:
         if reject.reason in PARTIAL_REASONS:
             continue
+        if reject.reason == "对齐填充长度谎称越界":
+            pad_lie_blocked = True
         _log_reject(conn, session_code, stream_id, reject.reason, reject.byte_len)
         if reject.reason not in ("帧前噪声",):
             isolate_ids.append(_isolate(conn, session_code, reject.reason, chunk))
@@ -102,6 +133,7 @@ def append_chunk(conn, session_code: str, stream_id: str, chunk: bytes) -> dict:
         "rejects": [{"reason": r.reason, "byte_len": r.byte_len} for r in rejects],
         "official_ids": official_ids,
         "isolated_ids": isolate_ids,
+        "pad_lie_blocked": pad_lie_blocked,
         "complete": len(tail) == 0 and len(oks) > 0 and not rejects,
     }
 

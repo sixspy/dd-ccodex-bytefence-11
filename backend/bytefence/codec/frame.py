@@ -11,6 +11,11 @@ from typing import Any
 MAGIC = b"BF02"
 HEADER_LEN = 5
 
+#: 切口 11：对齐填充长度谎称把游标带出界时的专属拒收原因。
+#: 注意它**不**在 PARTIAL_REASONS 中——命中即硬拒、清空毒缓冲，
+#: 不得再按“等待后续字节”把越界声明留在流缓冲里伪装正常推进。
+PAD_LIE_REASON = "对齐填充长度谎称越界"
+
 TAG_PAYLOAD = 0x0001
 TAG_NESTED = 0x0002
 TAG_DEFLATE = 0x0003
@@ -127,6 +132,9 @@ def _parse_tlv_sequence(
         tag, length = struct.unpack(">HI", buf[pos : pos + 6])
         pos += 6
         if length > len(buf) - pos:
+            if tag == TAG_PAD:
+                # 填充字段吹牛把游标带进悬崖：专属原因，硬拒（非半包等待）。
+                return nodes, PAD_LIE_REASON, pos - 6
             return nodes, "声明长度超出缓冲", pos - 6
         value = buf[pos : pos + length]
         pos += length
@@ -287,7 +295,24 @@ def decode_container(
 def preview_tree(data: bytes) -> dict[str, Any]:
     parsed = decode_container(data, allow_trailing=True)
     if isinstance(parsed, DecodeReject):
-        return {"ok": False, "reason": parsed.reason, "byte_len": parsed.byte_len}
+        out: dict[str, Any] = {
+            "ok": False,
+            "reason": parsed.reason,
+            "byte_len": parsed.byte_len,
+            "at_offset": parsed.at_offset,
+        }
+        if parsed.reason == PAD_LIE_REASON:
+            # 延迟导入避免 frame <-> pad_lie 循环；把填充游标几何带上预览面。
+            from backend.bytefence.codec.pad_lie import inspect_pad_cursor
+
+            verdict = inspect_pad_cursor(data)
+            out["pad_cursor"] = {
+                "outcome": verdict.get("outcome"),
+                "cursor": verdict.get("cursor"),
+                "jump": verdict.get("jump"),
+                "pad": verdict.get("pad"),
+            }
+        return out
     return {
         "ok": True,
         "version": parsed.version,

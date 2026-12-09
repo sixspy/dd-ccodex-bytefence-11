@@ -8,6 +8,7 @@ import { OfficialRegistry } from "./official_registry.js";
 import { IsolateDesk } from "./isolate_desk.js";
 import { StabilityBoard } from "./stability_board.js";
 import { PendingStrip } from "./pending_strip.js";
+import { PadLieGuard } from "./pad_lie_guard.js";
 
 const { createApp } = window.Vue;
 
@@ -26,6 +27,7 @@ if (!window.Vue) {
       IsolateDesk,
       StabilityBoard,
       PendingStrip,
+      PadLieGuard,
     },
     data() {
       return {
@@ -171,7 +173,19 @@ if (!window.Vue) {
             },
           });
           this.lastIngest = result;
-          this.pendingText = `缓冲 ${result.buffer_len} 字节，正式帧 ${result.frames_ok}`;
+          const padBlocked =
+            result.pad_lie_blocked === true ||
+            (result.rejects || []).some((r) => (r.reason || "").includes("对齐填充"));
+          if (padBlocked) {
+            // 进度展示面诚实口径：越界跳转被拒，绝不显示成“正常推进”。
+            this.pendingText = `填充谎称已就地拒跳：游标未越界，正式帧 ${result.frames_ok}，拒收 ${(result.rejects || []).length} 段并隔离留痕，毒缓冲已清空`;
+          } else if (result.buffer_overflow) {
+            this.pendingText = `缓冲超内存预算已硬拒清空：${(result.rejects || [])
+              .map((r) => r.reason)
+              .join("、")}`;
+          } else {
+            this.pendingText = `缓冲 ${result.buffer_len} 字节，正式帧 ${result.frames_ok}`;
+          }
           await this.loadSession(this.sessionCode);
           this.perf = await request("/api/fence/perf/snapshot", { token: this.token });
         } catch (err) {
@@ -209,6 +223,20 @@ if (!window.Vue) {
         this.pendingText = result.ok ? "整包已写入正式册" : `拒写：${result.reason}`;
         await this.loadSession(this.sessionCode);
       },
+      onPadLoadHex(hex) {
+        this.chunkBody = hex || "";
+        this.encoding = "hex";
+        this.pendingText = "已把切口 11 样本载入投喂正文：可直接追加投喂，或到「解码预览」核对游标几何后整包写入纠正版。";
+      },
+      async afterPadGuard() {
+        // 守卫动作后同步三面：正式册/草稿/会话摘要 + 内存稳定快照。
+        try {
+          await this.loadSession(this.sessionCode);
+          this.perf = await request("/api/fence/perf/snapshot", { token: this.token });
+        } catch (err) {
+          this.error = err.message;
+        }
+      },
       async fireCut(cut) {
         const path = cut.path;
         const body = buildCutBody(cut.cut, this.sessionCode, this.streamId);
@@ -219,7 +247,12 @@ if (!window.Vue) {
             body,
             token: needAuth ? this.token : undefined,
           });
-          this.pendingText = res.detail || "切口待写";
+          if (cut.cut === 11 && res && res.outcome) {
+            this.pendingText = `切口11·${res.lane_label || "甲路径"}：${res.detail || res.outcome}`;
+            await this.afterPadGuard();
+          } else {
+            this.pendingText = res.detail || "切口待写";
+          }
         } catch (err) {
           this.error = err.message;
         }
@@ -265,6 +298,13 @@ if (!window.Vue) {
             v-model:streamId="streamId"
             @send-chunk="sendChunk"
             @load-sample="loadSample"
+          />
+          <pad-lie-guard
+            v-show="view === 'ingest'"
+            :session-code="sessionCode"
+            :token="token"
+            @load-hex="onPadLoadHex"
+            @after-guard="afterPadGuard"
           />
           <decode-preview
             v-show="view === 'preview'"

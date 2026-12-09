@@ -63,6 +63,26 @@ python -m pytest
 
 十五个切口见 [CUTS.md](./CUTS.md)。
 
+## 切口 11 已落地：对齐填充谎称禁跳游标（bytefence-11 / SMP-PAD-LIE-11）
+
+当班口径固定为**甲路径 · 就地拒跳（`lane="A"`）**：`0x0007` 填充声明长度把游标
+带出帧尾时，守卫在推进前判定，谎称落点只观测不推进（`cursor_after <= 帧长`
+为硬不变量），该帧拒解、后继标签不解析、正式记录零增；拦截几何落
+`pad_lie_events` 游标台账，并记拒收/隔离留痕。完整口径与验收证据见
+[PAD-LIE-11.md](./PAD-LIE-11.md)。
+
+- 标准样本：目录夹具 `SMP-PAD-LIE-11`（谎称 512 / 实给 8，落点越界 390B）
+  与纠正版 `SMP-PAD-FIX-11`（填充长度如实 8，整包写入 `REC-PADLIE11-FIXED`）。
+- 接口：`POST /api/fence/codec/pad-lie/block`（兼容 `hex_body` 或
+  `body+encoding` 或 `sample_code`）、`POST /api/fence/pad-lie/storm`
+  （并发风暴聚合）、`GET /api/fence/pad-lie/events`、`GET /api/fence/pad-lie/stats`。
+- 投喂链对 pad 越界改为专属硬拒原因 `对齐填充长度谎称越界` 并清空毒缓冲；
+  单流缓冲另有 `BYTEFENCE_MAX_STREAM_BUFFER_KB` 内存预算；看板新增进程实测
+  RSS 水位与守卫计数（`BYTEFENCE_RSS_LIMIT_KB` 默认 512MB）。
+- 验证：`python -m pytest`（76 passed，含 `tests/test_pad_lie_11.py` 的 62 个收集项）；
+  真实 uvicorn 下 33 项 HTTP 断言、1024 路 512/64 极限风暴零异常零越界、
+  jsdom 挂载完整页面 25 项交互断言全过。
+
 ## 种子
 
 `fixtures/`：≥5 样本夹具（合法 + 多种畸形）、≥2 路解码会话、正式记录、隔离草稿、半包缓冲与内存快照种子行。

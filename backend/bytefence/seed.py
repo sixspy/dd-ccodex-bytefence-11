@@ -109,7 +109,9 @@ def seed_all(conn) -> None:
                 sample["title"],
                 sample["kind"],
                 sample.get("note", ""),
-                hex_preview[:240],
+                # 样本正文可能是完整帧（切口 11 标准样本约 266 hex 字符），
+                # 仅做宽松上限保护，不能像旧版那样截到 240 字符导致载入即残帧。
+                hex_preview[:4096],
             ),
         )
 
@@ -173,4 +175,51 @@ def seed_all(conn) -> None:
         VALUES (?, ?, ?, ?, ?)
         """,
         ("DEC-2508A", "seed-bad-magic", "魔数不是 BF02", now_text(), 8),
+    )
+
+    # 切口 11 基线：把 SMP-PAD-LIE-11 的标准拦截几何写入填充游标台账，
+    # 让游标面/稳定看板在冷启动时就有一条可核对的拒跳证据（不写正式册）。
+    from backend.bytefence.codec.pad_lie import (
+        OUTCOME_REFUSED,
+        build_pad_lie_frame,
+        inspect_pad_cursor,
+    )
+
+    lie_raw = build_pad_lie_frame()
+    verdict = inspect_pad_cursor(lie_raw)
+    pad = verdict.get("pad") or {}
+    cursor = verdict.get("cursor") or {}
+    jump = verdict.get("jump") or {}
+    conn.execute(
+        """
+        INSERT OR IGNORE INTO pad_lie_events (
+          event_uid, session_code, operator, sample_code, verdict, reason,
+          frame_len, pad_tag_offset, value_start, declared_len, claimed_end,
+          legal_limit, overflow_by, cursor_after, jump_allowed,
+          official_before, official_after, draft_id, reject_id, detail_json, created_at
+        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        """,
+        (
+            "seed-smp-pad-lie-11",
+            "DEC-2508A",
+            "甲台值班员",
+            "SMP-PAD-LIE-11",
+            OUTCOME_REFUSED,
+            verdict.get("reason", ""),
+            len(lie_raw),
+            pad.get("tag_offset"),
+            pad.get("value_start"),
+            pad.get("declared_len"),
+            pad.get("claimed_end"),
+            jump.get("legal_limit", len(lie_raw)),
+            jump.get("overflow_by", 0),
+            cursor.get("cursor_after_guard"),
+            0,
+            1,
+            1,
+            None,
+            None,
+            json.dumps(verdict, ensure_ascii=False, separators=(",", ":")),
+            "2026-08-09T04:52:00Z",
+        ),
     )

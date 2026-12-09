@@ -2,6 +2,7 @@
 
 from backend.bytefence.calc import decode_budget_flags, heap_estimate_kb, stability_score
 from backend.bytefence.clock import now_text
+from backend.bytefence.codec.pad_lie import pad_guard_stats, process_rss_kb
 from backend.bytefence.db import one
 from backend.bytefence.perf.timing import estimate_payload_bytes, waterfall_score
 
@@ -106,6 +107,11 @@ def latest_snapshot(conn) -> dict:
         "peak_heap_kb": 12288,
         "ttfb_ms": 340,
     }
+    # 切口 11 多目标：真实进程水位（不是估算值）+ 填充谎称守卫台账汇总，
+    # 让“齐套绿”无法掩盖内存越线或漏拒。
+    snap["runtime"] = process_rss_kb()
+    snap["pad_guard"] = pad_guard_stats(conn)
+    snap["rss_ok"] = bool(snap["runtime"].get("rss_ok"))
     return snap
 
 

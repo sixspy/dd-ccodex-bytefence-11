@@ -29,7 +29,20 @@ export const DecodePreview = {
         <span class="num">正文 {{ hexPreview(chunkBody, 64) }}</span>
       </div>
       <div v-if="preview" class="preview-body">
-        <p v-if="!preview.ok" class="reject-line">拒解：{{ preview.reason }}（{{ bytesText(preview.byte_len || preview.raw_len) }}）</p>
+        <template v-if="!preview.ok">
+          <p class="reject-line">拒解：{{ preview.reason }}（{{ bytesText(preview.byte_len || preview.raw_len) }}）</p>
+          <div v-if="preview.pad_cursor" class="pad-preview-box">
+            <p class="pad-preview-title">填充游标体检：{{ preview.pad_cursor.outcome }}</p>
+            <p class="num" v-if="preview.pad_cursor.jump">
+              声明落点 {{ preview.pad_cursor.jump.target_offset }} · 合法边界 {{ preview.pad_cursor.jump.legal_limit }}
+              · 溢出 {{ preview.pad_cursor.jump.overflow_by }}B · 越界跳转
+              <b :class="preview.pad_cursor.jump.allowed ? 'bad-text' : 'ok-text'">
+                {{ preview.pad_cursor.jump.allowed ? "允许（异常）" : "已拒（游标未出界）" }}
+              </b>
+            </p>
+            <p class="num" v-if="preview.pad_cursor.cursor">守卫后游标 {{ preview.pad_cursor.cursor.cursor_after_guard }} ≤ 帧长 {{ preview.raw_len }}</p>
+          </div>
+        </template>
         <template v-else>
           <p>版本 {{ preview.version }} · TLV {{ preview.tlv_count }} · 记录 {{ (preview.records || []).length }}</p>
           <ul class="tree-list">

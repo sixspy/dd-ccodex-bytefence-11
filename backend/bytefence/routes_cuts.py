@@ -12,7 +12,7 @@ from backend.bytefence.codec.inner_deflate_trunc import drop_deflate_trunc
 from backend.bytefence.codec.len_over_buffer import enforce_len_over_buffer
 from backend.bytefence.codec.len_underflow import block_len_underflow
 from backend.bytefence.codec.overlap_regions import block_overlap
-from backend.bytefence.codec.pad_lie import block_pad_lie
+from backend.bytefence.codec.pad_lie import block_pad_lie, run_pad_lie_storm
 from backend.bytefence.codec.trailing_garbage import reject_trailing_garbage
 from backend.bytefence.db import session
 from backend.bytefence.gates.unknown_version import block_unknown_version
@@ -28,6 +28,23 @@ router = APIRouter(prefix="/api/fence", tags=["编解码空桩"])
 class SessionHexIn(BaseModel):
     session_code: str
     hex_body: str = ""
+
+
+class PadLieIn(BaseModel):
+    session_code: str
+    hex_body: str = ""
+    # 兼容投喂台风格入参：body + encoding；sample_code 可直接拉目录夹具。
+    body: str = ""
+    encoding: str = "hex"
+    sample_code: str = ""
+
+
+class PadStormIn(BaseModel):
+    session_code: str
+    total: int = 64
+    concurrency: int = 16
+    hex_body: str = ""
+    sample_code: str = "SMP-PAD-LIE-11"
 
 
 class SessionStreamIn(BaseModel):
@@ -50,6 +67,8 @@ def _finish(fn, *args, **kwargs):
             return fn(conn, *args, **kwargs)
     except Missing as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.post("/codec/len-over-buffer/enforce")
@@ -113,8 +132,33 @@ def unknown_version_route(body: SessionIn, user: dict = Depends(user_dep)):
 
 
 @router.post("/codec/pad-lie/block")
-def pad_lie_route(body: SessionHexIn, user: dict = Depends(user_dep)):
-    return _finish(block_pad_lie, body.session_code, body.hex_body, operator=user["display_name"])
+def pad_lie_route(body: PadLieIn, user: dict = Depends(user_dep)):
+    return _finish(
+        block_pad_lie,
+        body.session_code,
+        body.hex_body,
+        operator=user["display_name"],
+        body_text=body.body,
+        encoding=body.encoding,
+        sample_code=body.sample_code,
+    )
+
+
+@router.post("/pad-lie/storm")
+def pad_lie_storm_route(body: PadStormIn, user: dict = Depends(user_dep)):
+    try:
+        return run_pad_lie_storm(
+            body.session_code,
+            total=body.total,
+            concurrency=body.concurrency,
+            hex_body=body.hex_body,
+            operator=user["display_name"],
+            sample_code=body.sample_code,
+        )
+    except Missing as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.post("/stream/mid-tag/block")
